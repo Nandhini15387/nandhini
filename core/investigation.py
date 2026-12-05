@@ -1,20 +1,20 @@
-def investigate_incident(metrics, anomalies):
+def investigate_incident(metrics, anomalies, cloud_health=None):
 
     """
     SENTINEL-X Multi-Factor Diagnostic Engine
 
-    Analyses infrastructure metrics and anomalies to identify
-    likely root causes, supporting evidence and safe recommendations.
+    Analyses local infrastructure metrics and deployed cloud
+    service health to identify likely root causes.
 
-    This version uses transparent, weighted diagnostic reasoning.
-    It does not modify the real machine.
+    Uses transparent, weighted diagnostic reasoning.
+    Does not modify the real machine.
     """
 
     evidence = []
     hypotheses = []
 
     # ==============================================
-    # 1. EXTRACT METRICS
+    # 1. EXTRACT LOCAL METRICS
     # ==============================================
 
     cpu = float(metrics.get("cpu", 0))
@@ -32,10 +32,75 @@ def investigate_incident(metrics, anomalies):
     )
 
     # ==============================================
-    # 2. HEALTHY SYSTEM
+    # 2. EXTRACT CLOUD HEALTH
     # ==============================================
 
-    if not anomalies:
+    cloud_health = cloud_health or {}
+
+    cloud_status = cloud_health.get(
+        "status",
+        "UNKNOWN"
+    )
+
+    cloud_http_status = cloud_health.get(
+        "http_status"
+    )
+
+    cloud_response_time = cloud_health.get(
+        "response_time_ms"
+    )
+
+    cloud_failed = (
+        cloud_status == "UNHEALTHY"
+        or cloud_http_status == 503
+    )
+
+    cloud_connection_problem = (
+        not cloud_health.get("success", False)
+        and not cloud_failed
+        and cloud_status not in ("HEALTHY",)
+    )
+
+    # ==============================================
+    # 3. IDENTIFY CLOUD FAILURE
+    # ==============================================
+
+    if cloud_failed:
+
+        cloud_evidence = (
+            "The deployed cloud test service is reporting "
+            f"an unhealthy response. HTTP status: "
+            f"{cloud_http_status}."
+        )
+
+        if cloud_response_time is not None:
+            cloud_evidence += (
+                f" Response time: {cloud_response_time} ms."
+            )
+
+        hypotheses.append({
+            "cause": "Remote cloud test service failure",
+            "score": 100,
+            "evidence": cloud_evidence
+        })
+
+    elif cloud_connection_problem:
+
+        hypotheses.append({
+            "cause": "Cloud connectivity or configuration problem",
+            "score": 60,
+            "evidence": (
+                "Cloud health monitoring could not confirm "
+                "the actual service health. This does not "
+                "necessarily mean the deployed service has failed."
+            )
+        })
+
+    # ==============================================
+    # 4. HEALTHY SYSTEM CHECK
+    # ==============================================
+
+    if not anomalies and not hypotheses:
 
         return {
             "root_cause": "No infrastructure anomaly detected.",
@@ -44,7 +109,12 @@ def investigate_incident(metrics, anomalies):
                 "CPU utilization is within configured thresholds.",
                 "Memory utilization is within configured thresholds.",
                 "Disk utilization is within configured thresholds.",
-                "Infrastructure service is healthy."
+                "Infrastructure service is healthy.",
+                (
+                    "Deployed cloud service is healthy."
+                    if cloud_health.get("success")
+                    else "Cloud service health has not been confirmed."
+                )
             ],
 
             "recommendation": "Continue monitoring.",
@@ -58,14 +128,18 @@ def investigate_incident(metrics, anomalies):
             "analysis_method": "Multi-factor diagnostic reasoning",
 
             "data_source": (
-                "SIMULATED SCENARIO"
-                if simulation_active
-                else "LIVE SYSTEM TELEMETRY"
+                "LOCAL TELEMETRY AND CLOUD HEALTH"
+                if cloud_health
+                else (
+                    "SIMULATED SCENARIO"
+                    if simulation_active
+                    else "LIVE SYSTEM TELEMETRY"
+                )
             )
         }
 
     # ==============================================
-    # 3. ANALYSE INFRASTRUCTURE CONDITIONS
+    # 5. ANALYSE LOCAL INFRASTRUCTURE CONDITIONS
     # ==============================================
 
     if service_status == "UNHEALTHY":
@@ -73,7 +147,10 @@ def investigate_incident(metrics, anomalies):
         hypotheses.append({
             "cause": "Simulated infrastructure service failure",
             "score": 100,
-            "evidence": "The simulated service is reporting an unhealthy state."
+            "evidence": (
+                "The simulated local service is reporting "
+                "an unhealthy state."
+            )
         })
 
     if cpu >= 95:
@@ -149,7 +226,7 @@ def investigate_incident(metrics, anomalies):
         })
 
     # ==============================================
-    # 4. INCORPORATE ANOMALY EVIDENCE
+    # 6. INCORPORATE ANOMALY EVIDENCE
     # ==============================================
 
     for anomaly in anomalies:
@@ -174,7 +251,7 @@ def investigate_incident(metrics, anomalies):
         )
 
     # ==============================================
-    # 5. HANDLE UNKNOWN DIAGNOSTIC CONDITIONS
+    # 7. HANDLE UNKNOWN DIAGNOSTIC CONDITIONS
     # ==============================================
 
     if not hypotheses:
@@ -189,7 +266,7 @@ def investigate_incident(metrics, anomalies):
         })
 
     # ==============================================
-    # 6. RANK ROOT CAUSE HYPOTHESES
+    # 8. RANK ROOT CAUSE HYPOTHESES
     # ==============================================
 
     hypotheses.sort(
@@ -204,7 +281,7 @@ def investigate_incident(metrics, anomalies):
     confidence = primary_hypothesis["score"]
 
     # ==============================================
-    # 7. BUILD SUPPORTING EVIDENCE
+    # 9. BUILD SUPPORTING EVIDENCE
     # ==============================================
 
     evidence.insert(
@@ -222,7 +299,7 @@ def investigate_incident(metrics, anomalies):
             )
 
     # ==============================================
-    # 8. DETERMINE INCIDENT SEVERITY
+    # 10. DETERMINE INCIDENT SEVERITY
     # ==============================================
 
     critical = any(
@@ -239,13 +316,32 @@ def investigate_incident(metrics, anomalies):
         severity = "WARNING"
 
     # ==============================================
-    # 9. RECOMMEND SAFE ACTION
+    # 11. RECOMMEND SAFE ACTION
     # ==============================================
 
-    if service_status == "UNHEALTHY":
+    if cloud_failed:
 
         recommendation = (
-            "Investigate the simulated service failure. "
+            "Investigate the deployed cloud test service failure. "
+            "Use the controlled cloud recovery workflow only "
+            "after explicit administrator approval. "
+            "Verify the service health after recovery."
+        )
+
+    elif cloud_connection_problem and not (
+        service_status == "UNHEALTHY"
+    ):
+
+        recommendation = (
+            "Investigate cloud connectivity and configuration. "
+            "Confirm that the deployed service is reachable "
+            "before attempting recovery."
+        )
+
+    elif service_status == "UNHEALTHY":
+
+        recommendation = (
+            "Investigate the simulated local service failure. "
             "Perform recovery only after explicit administrator approval."
         )
 
@@ -285,7 +381,23 @@ def investigate_incident(metrics, anomalies):
         )
 
     # ==============================================
-    # 10. RETURN DIAGNOSTIC REPORT
+    # 12. DETERMINE DATA SOURCE
+    # ==============================================
+
+    if cloud_failed or cloud_connection_problem:
+
+        data_source = "LOCAL TELEMETRY AND CLOUD HEALTH"
+
+    elif simulation_active:
+
+        data_source = "SIMULATED SCENARIO"
+
+    else:
+
+        data_source = "LIVE SYSTEM TELEMETRY"
+
+    # ==============================================
+    # 13. RETURN DIAGNOSTIC REPORT
     # ==============================================
 
     return {
@@ -307,9 +419,5 @@ def investigate_incident(metrics, anomalies):
 
         "analysis_method": "Multi-factor diagnostic reasoning",
 
-        "data_source": (
-            "SIMULATED SCENARIO"
-            if simulation_active
-            else "LIVE SYSTEM TELEMETRY"
-        )
+        "data_source": data_source
     }

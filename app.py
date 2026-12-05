@@ -16,6 +16,13 @@ from core.simulator import (
     get_simulation_state
 )
 from core.incident_manager import create_incident
+from core.cloud_monitoring import (
+    get_cloud_health,
+    inject_cloud_failure,
+    recover_cloud_service,
+    verify_cloud_recovery
+)
+
 from database.db_manager import initialize_database, get_incidents
 
 from components.metrics import display_metrics
@@ -34,7 +41,6 @@ st.set_page_config(
     initial_sidebar_state="expanded"
 )
 
-# Load custom CSS
 css_path = Path(__file__).parent / "assets" / "style.css"
 
 if css_path.exists():
@@ -56,7 +62,21 @@ defaults = {
     "investigation": None,
     "last_incident": None,
     "recovery_message": None,
-    "recovery_approved": False
+    "recovery_approved": False,
+
+    "cloud_action_message": None,
+    "cloud_action_success": None,
+    "cloud_action_type": None,
+    "cloud_verification": None,
+
+    "cloud_failure_approved": False,
+    "cloud_recovery_approved": False,
+
+    # Cloud incident tracking
+    "cloud_incident_metrics": None,
+    "cloud_incident_investigation": None,
+    "cloud_incident_health": None,
+    "cloud_incident_logged": False
 }
 
 for key, value in defaults.items():
@@ -65,18 +85,154 @@ for key, value in defaults.items():
 
 
 # =====================================================
-# AUTOMATIC MONITORING REFRESH
+# CLOUD CONTROL CALLBACKS
 # =====================================================
 
-# Automatically rerun the dashboard every 5 seconds.
-# Each rerun collects a new telemetry reading.
-# This does not generate artificial system load.
+def handle_cloud_failure():
+
+    approved = st.session_state.cloud_failure_approved
+
+    if not approved:
+
+        st.session_state.cloud_action_message = (
+            "Cloud failure simulation requires explicit approval."
+        )
+
+        st.session_state.cloud_action_success = False
+        st.session_state.cloud_action_type = "FAILURE"
+
+    else:
+
+        result = inject_cloud_failure(approved=True)
+
+        st.session_state.cloud_action_message = result["message"]
+        st.session_state.cloud_action_success = result["success"]
+        st.session_state.cloud_action_type = "FAILURE"
+
+        st.session_state.cloud_verification = None
+
+    # Reset approval after the operation.
+    st.session_state.cloud_failure_approved = False
+
+
+def handle_cloud_recovery():
+
+    approved = st.session_state.cloud_recovery_approved
+
+    if not approved:
+
+        st.session_state.cloud_action_message = (
+            "Cloud recovery requires explicit approval."
+        )
+
+        st.session_state.cloud_action_success = False
+        st.session_state.cloud_action_type = "RECOVERY"
+
+    elif (
+        not st.session_state.cloud_incident_metrics
+        or not st.session_state.cloud_incident_investigation
+        or not st.session_state.cloud_incident_health
+    ):
+
+        st.session_state.cloud_action_message = (
+            "Investigate the cloud incident before recovery."
+        )
+
+        st.session_state.cloud_action_success = False
+        st.session_state.cloud_action_type = "RECOVERY"
+
+    elif st.session_state.cloud_incident_logged:
+
+        st.session_state.cloud_action_message = (
+            "This cloud incident has already been recorded."
+        )
+
+        st.session_state.cloud_action_success = False
+        st.session_state.cloud_action_type = "RECOVERY"
+
+    else:
+
+        # Execute authorized cloud recovery.
+        recovery_result = recover_cloud_service(
+            approved=True
+        )
+
+        st.session_state.cloud_action_message = (
+            recovery_result["message"]
+        )
+
+        st.session_state.cloud_action_success = (
+            recovery_result["success"]
+        )
+
+        st.session_state.cloud_action_type = "RECOVERY"
+
+        # Verify the cloud service after the recovery attempt.
+        verification = verify_cloud_recovery()
+
+        st.session_state.cloud_verification = verification
+
+        # Preserve the original incident information.
+        original_metrics = (
+            st.session_state.cloud_incident_metrics
+        )
+
+        original_investigation = (
+            st.session_state.cloud_incident_investigation
+        )
+
+        original_health = (
+            st.session_state.cloud_incident_health
+        )
+
+        # Record the cloud incident and recovery outcome.
+        try:
+
+            incident = create_incident(
+                original_metrics,
+                original_investigation,
+                recovery_result,
+                verification,
+                incident_source="CLOUD",
+                cloud_health=original_health,
+                cloud_recovery=recovery_result
+            )
+
+            st.session_state.last_incident = incident
+            st.session_state.cloud_incident_logged = True
+
+        except Exception as error:
+
+            st.session_state.cloud_action_message = (
+                "Cloud recovery completed, but incident logging failed: "
+                + str(error)
+            )
+
+            st.session_state.cloud_action_success = False
+
+
+    # Reset approval after the operation.
+    st.session_state.cloud_recovery_approved = False
+
+# =====================================================
+# AUTOMATIC MONITORING REFRESH
+# =====================================================
 
 st_autorefresh(
     interval=5000,
     limit=None,
     key="sentinel_x_auto_refresh"
 )
+
+
+# =====================================================
+# CLOUD HEALTH MONITORING
+# =====================================================
+
+# Read-only health request to the deployed Render service.
+# No cloud modification occurs during health monitoring.
+
+cloud_health = get_cloud_health()
 
 
 # =====================================================
@@ -155,42 +311,52 @@ with st.sidebar:
 
     st.success("MONITORING ACTIVE")
 
+    # -------------------------------------------------
+    # LOCAL SIMULATION CONTROLS
+    # -------------------------------------------------
+
     st.markdown(
-        '<div class="sidebar-section-label">SIMULATION ENVIRONMENT</div>',
+        '<div class="sidebar-section-label">LOCAL SIMULATION</div>',
         unsafe_allow_html=True
     )
 
     st.caption(
-        "Controlled testing environment. "
-        "Real machine services are not modified."
+        "Controlled local simulation. "
+        "Actual laptop services remain untouched."
     )
 
     if st.button(
         "INJECT TEST FAILURE",
         use_container_width=True
     ):
+
         inject_failure()
+
         st.session_state.investigation = None
         st.session_state.recovery_message = None
         st.session_state.last_incident = None
         st.session_state.recovery_approved = False
+
         st.rerun()
 
     if st.button(
         "RESET SIMULATION",
         use_container_width=True
     ):
+
         reset_simulation()
+
         st.session_state.investigation = None
         st.session_state.recovery_message = None
         st.session_state.last_incident = None
         st.session_state.recovery_approved = False
+
         st.rerun()
 
     simulation = get_simulation_state()
 
     st.markdown(
-        '<div class="sidebar-section-label">SERVICE STATUS</div>',
+        '<div class="sidebar-section-label">LOCAL SERVICE STATUS</div>',
         unsafe_allow_html=True
     )
 
@@ -198,6 +364,51 @@ with st.sidebar:
         st.error("SERVICE UNHEALTHY")
     else:
         st.success("SERVICE OPERATIONAL")
+
+    # -------------------------------------------------
+    # CLOUD SIMULATION CONTROLS
+    # -------------------------------------------------
+
+    st.markdown(
+        '<div class="sidebar-divider"></div>',
+        unsafe_allow_html=True
+    )
+
+    st.markdown(
+        '<div class="sidebar-section-label">CLOUD CONTROL</div>',
+        unsafe_allow_html=True
+    )
+
+    st.caption(
+        "Controls apply only to the deployed "
+        "SENTINEL-X cloud test service."
+    )
+
+    st.checkbox(
+        "I approve cloud failure simulation.",
+        key="cloud_failure_approved"
+    )
+
+    st.button(
+        "INJECT CLOUD FAILURE",
+        use_container_width=True,
+        on_click=handle_cloud_failure
+    )
+
+    st.checkbox(
+        "I authorize cloud service recovery.",
+        key="cloud_recovery_approved"
+    )
+
+    st.button(
+        "RECOVER CLOUD SERVICE",
+        use_container_width=True,
+        on_click=handle_cloud_recovery
+    )
+
+    # -------------------------------------------------
+    # SECURITY INFORMATION
+    # -------------------------------------------------
 
     st.markdown(
         """
@@ -232,7 +443,7 @@ else:
 st.html(f"""
 <div class="status-strip">
     <div class="status-strip-item">
-        <span class="status-label">SYSTEM STATUS</span>
+        <span class="status-label">LOCAL SYSTEM</span>
         <span class="{status_class}">
             <span class="status-dot"></span>
             {system_status}
@@ -240,7 +451,7 @@ st.html(f"""
     </div>
     <div class="status-strip-item">
         <span class="status-label">ENVIRONMENT</span>
-        <span class="status-value">LOCAL MONITORING</span>
+        <span class="status-value">LOCAL + CLOUD</span>
     </div>
     <div class="status-strip-item">
         <span class="status-label">CONTROL MODE</span>
@@ -257,8 +468,141 @@ st.html(f"""
 
 
 # =====================================================
+# CLOUD INFRASTRUCTURE INTELLIGENCE
+# =====================================================
+
+st.markdown(
+    '<div class="major-divider"></div>',
+    unsafe_allow_html=True
+)
+
+st.markdown(
+    """
+    <div class="section-heading">
+        <div class="section-index">00</div>
+        <div>
+            <div class="section-title">Cloud Infrastructure Intelligence</div>
+            <div class="section-description">
+                REMOTE SERVICE HEALTH AND CONNECTIVITY MONITORING
+            </div>
+        </div>
+    </div>
+    """,
+    unsafe_allow_html=True
+)
+
+cloud_col1, cloud_col2, cloud_col3 = st.columns(3)
+
+with cloud_col1:
+
+    st.markdown("#### CLOUD SERVICE STATUS")
+
+    if cloud_health["success"]:
+
+        st.success("CLOUD SERVICE HEALTHY")
+
+    elif cloud_health["status"] == "UNHEALTHY":
+
+        st.error("CLOUD SERVICE UNHEALTHY")
+
+    else:
+
+        st.warning(cloud_health["status"])
+
+with cloud_col2:
+
+    st.markdown("#### RESPONSE TIME")
+
+    response_time = cloud_health.get("response_time_ms")
+
+    if response_time is not None:
+
+        st.metric(
+            label="CLOUD LATENCY",
+            value=f"{response_time} ms"
+        )
+
+    else:
+
+        st.metric(
+            label="CLOUD LATENCY",
+            value="N/A"
+        )
+
+with cloud_col3:
+
+    st.markdown("#### HTTP STATUS")
+
+    http_status = cloud_health.get("http_status")
+
+    st.metric(
+        label="HTTP RESPONSE",
+        value=str(http_status) if http_status else "N/A"
+    )
+
+if cloud_health["success"]:
+
+    st.success(
+        "REMOTE CLOUD MONITORING ACTIVE — "
+        "The deployed SENTINEL-X cloud test service is responding."
+    )
+
+else:
+
+    st.warning(
+        f"CLOUD CONNECTION INFORMATION: {cloud_health['message']}"
+    )
+
+# Display the last cloud operation.
+if st.session_state.cloud_action_message:
+
+    if st.session_state.cloud_action_success:
+
+        st.success(
+            f"CLOUD {st.session_state.cloud_action_type}: "
+            f"{st.session_state.cloud_action_message}"
+        )
+
+    else:
+
+        st.error(
+            f"CLOUD {st.session_state.cloud_action_type}: "
+            f"{st.session_state.cloud_action_message}"
+        )
+
+# Display cloud recovery verification.
+if st.session_state.cloud_verification:
+
+    verification = st.session_state.cloud_verification
+
+    if verification["verified"]:
+
+        st.success(
+            "CLOUD RECOVERY VERIFIED — "
+            "The remote service is HEALTHY."
+        )
+
+    else:
+
+        st.error(
+            "CLOUD RECOVERY VERIFICATION FAILED — "
+            f"{verification['message']}"
+        )
+
+st.caption(
+    "Cloud health is checked automatically every five seconds. "
+    "Cloud controls affect only the deployed test service."
+)
+
+
+# =====================================================
 # INFRASTRUCTURE MONITORING
 # =====================================================
+
+st.markdown(
+    '<div class="major-divider"></div>',
+    unsafe_allow_html=True
+)
 
 st.markdown(
     """
@@ -275,14 +619,12 @@ st.markdown(
     unsafe_allow_html=True
 )
 
-# Collect a fresh reading on every automatic rerun.
 metrics = collect_metrics()
 
 metrics["timestamp"] = datetime.now().strftime("%H:%M:%S")
 
 st.session_state.history.append(metrics)
 
-# Retain only the latest 30 readings.
 st.session_state.history = st.session_state.history[-30:]
 
 
@@ -302,18 +644,21 @@ st.caption(
 real_col1, real_col2, real_col3 = st.columns(3)
 
 with real_col1:
+
     st.metric(
         label="ACTUAL CPU USAGE",
         value=f"{metrics['real_cpu']:.2f}%"
     )
 
 with real_col2:
+
     st.metric(
         label="ACTUAL MEMORY USAGE",
         value=f"{metrics['real_memory']:.2f}%"
     )
 
 with real_col3:
+
     st.metric(
         label="ACTUAL DISK USAGE",
         value=f"{metrics['real_disk']:.2f}%"
@@ -329,14 +674,14 @@ if metrics["simulation_active"]:
     st.warning(
         "SIMULATED INCIDENT ACTIVE — "
         "Scenario CPU and memory values are artificially elevated "
-        "for demonstration. The actual laptop readings above remain real."
+        "for demonstration. Actual laptop readings remain real."
     )
 
 else:
 
     st.success(
         "LIVE MONITORING MODE — "
-        "No simulated failure is currently active."
+        "No simulated local failure is currently active."
     )
 
 
@@ -398,10 +743,10 @@ st.markdown(
 
 anomalies = detect_anomalies(
     metrics,
-    st.session_state.history
+    st.session_state.history,
+    cloud_health
 )
 
-# Separate actual anomalies from predictive warnings.
 predictive_warnings = [
     item for item in anomalies
     if "Prediction" in item.get("metric", "")
@@ -617,8 +962,25 @@ if st.button(
 
         st.session_state.investigation = investigate_incident(
             metrics,
-            current_anomalies
+            current_anomalies,
+            cloud_health
         )
+
+        # Preserve original cloud incident details.
+        if (
+            cloud_health.get("status") == "UNHEALTHY"
+            or cloud_health.get("http_status") == 503
+        ):
+
+            st.session_state.cloud_incident_metrics = dict(metrics)
+
+            st.session_state.cloud_incident_investigation = dict(
+                st.session_state.investigation
+            )
+
+            st.session_state.cloud_incident_health = dict(cloud_health)
+
+            st.session_state.cloud_incident_logged = False
 
         st.session_state.recovery_message = None
         st.session_state.last_incident = None
@@ -632,6 +994,10 @@ if st.button(
 
         st.error("Investigation failed.")
         st.exception(error)
+
+        st.session_state.recovery_message = None
+        st.session_state.last_incident = None
+        st.session_state.recovery_approved = False
 
 
 if st.session_state.investigation:
@@ -693,7 +1059,7 @@ if st.session_state.investigation:
 
 
     # =================================================
-    # APPROVAL AND CONTROLLED RECOVERY
+    # APPROVAL AND CONTROLLED LOCAL RECOVERY
     # =================================================
 
     st.markdown(

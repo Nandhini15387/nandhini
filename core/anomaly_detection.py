@@ -1,4 +1,4 @@
-def detect_anomalies(metrics, history=None):
+def detect_anomalies(metrics, history=None, cloud_health=None):
 
     anomalies = []
 
@@ -77,7 +77,7 @@ def detect_anomalies(metrics, history=None):
         })
 
     # ==========================================
-    # 5. SIMULATED SERVICE FAILURE
+    # 5. LOCAL SIMULATED SERVICE FAILURE
     # ==========================================
 
     if metrics.get("service_status") == "UNHEALTHY":
@@ -90,7 +90,57 @@ def detect_anomalies(metrics, history=None):
         })
 
     # ==========================================
-    # 6. PREDICTIVE TREND ANALYSIS
+    # 6. CLOUD SERVICE ANOMALY DETECTION
+    # ==========================================
+
+    if cloud_health:
+
+        cloud_status = cloud_health.get("status", "UNKNOWN")
+
+        http_status = cloud_health.get("http_status")
+
+        cloud_success = cloud_health.get("success", False)
+
+        response_time = cloud_health.get("response_time_ms")
+
+        # Confirmed remote service failure.
+
+        if cloud_status == "UNHEALTHY" or http_status == 503:
+
+            anomalies.append({
+                "metric": "Cloud Service",
+                "value": cloud_status,
+                "severity": "CRITICAL",
+                "message": (
+                    "The deployed cloud service is unhealthy. "
+                    f"HTTP response: {http_status}."
+                )
+            })
+
+        # Healthy remote service.
+
+        elif cloud_success and cloud_status == "HEALTHY":
+
+            pass
+
+        # Connectivity, configuration or authorization issue.
+        # This does not automatically prove service failure.
+
+        elif not cloud_success:
+
+            anomalies.append({
+                "metric": "Cloud Connectivity",
+                "value": cloud_status,
+                "severity": "WARNING",
+                "message": (
+                    "Cloud health monitoring encountered a "
+                    "connectivity or configuration problem. "
+                    "The actual service health could not be confirmed."
+                )
+            })
+
+    # ==========================================
+    # 7. PREDICTIVE TREND ANALYSIS
     # ==========================================
 
     if history and len(history) >= 4:
@@ -117,7 +167,6 @@ def detect_anomalies(metrics, history=None):
 
             increase = last_value - first_value
 
-            # Require a meaningful sustained increase.
             increasing_steps = sum(
                 1
                 for previous, current in zip(

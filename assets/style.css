@@ -744,9 +744,14 @@ p {
 }
 
 [data-testid="stCaptionContainer"] {
-    color: #858585;
+    color: #C0C0C0 !important;
 }
 
+[data-testid="stCaptionContainer"] p {
+    color: #C0C0C0 !important;
+    font-size: 12px !important;
+    line-height: 1.7 !important;
+}
 
 /* =========================================================
    APPROVAL PANEL
@@ -2401,4 +2406,10 @@ p {
         font-size: 25px;
         letter-spacing: 4px;
     }
+}
+
+/* PREVENT STREAMLIT RERUN DIMMING */
+
+div[data-stale="true"] {
+    opacity: 1 !important;
 }

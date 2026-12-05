@@ -1,117 +1,177 @@
 import sqlite3
+from contextlib import closing
 
 
 DATABASE_NAME = "sentinel_x.db"
 
 
 def get_connection():
-
     return sqlite3.connect(DATABASE_NAME)
 
 
 def initialize_database():
 
-    connection = get_connection()
+    with closing(get_connection()) as connection:
 
-    cursor = connection.cursor()
+        cursor = connection.cursor()
 
-    cursor.execute(
-        """
-        CREATE TABLE IF NOT EXISTS incidents (
+        # ==========================================
+        # 1. CREATE INCIDENT TABLE IF NOT EXISTS
+        # ==========================================
 
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
+        cursor.execute(
+            """
+            CREATE TABLE IF NOT EXISTS incidents (
 
-            timestamp TEXT,
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
 
-            severity TEXT,
+                timestamp TEXT,
 
-            root_cause TEXT,
+                severity TEXT,
 
-            cpu REAL,
+                root_cause TEXT,
 
-            memory REAL,
+                cpu REAL,
 
-            disk REAL,
+                memory REAL,
 
-            recovery_status TEXT,
+                disk REAL,
 
-            verification_status TEXT
+                recovery_status TEXT,
 
+                verification_status TEXT,
+
+                incident_source TEXT DEFAULT 'LOCAL',
+
+                cloud_status TEXT,
+
+                cloud_http_status INTEGER,
+
+                cloud_response_time REAL,
+
+                cloud_recovery_status TEXT
+
+            )
+            """
         )
-        """
-    )
 
-    connection.commit()
+        # ==========================================
+        # 2. SAFE DATABASE MIGRATION
+        # ==========================================
 
-    connection.close()
+        cursor.execute("PRAGMA table_info(incidents)")
+
+        existing_columns = {
+            column[1]
+            for column in cursor.fetchall()
+        }
+
+        new_columns = {
+            "incident_source": "TEXT DEFAULT 'LOCAL'",
+            "cloud_status": "TEXT",
+            "cloud_http_status": "INTEGER",
+            "cloud_response_time": "REAL",
+            "cloud_recovery_status": "TEXT"
+        }
+
+        for column_name, column_type in new_columns.items():
+
+            if column_name not in existing_columns:
+
+                cursor.execute(
+                    f"""
+                    ALTER TABLE incidents
+                    ADD COLUMN {column_name} {column_type}
+                    """
+                )
+
+        connection.commit()
 
 
 def save_incident(incident):
 
-    connection = get_connection()
+    with closing(get_connection()) as connection:
 
-    cursor = connection.cursor()
+        cursor = connection.cursor()
 
-    cursor.execute(
-        """
-        INSERT INTO incidents (
-            timestamp,
-            severity,
-            root_cause,
-            cpu,
-            memory,
-            disk,
-            recovery_status,
-            verification_status
+        cursor.execute(
+            """
+            INSERT INTO incidents (
+
+                timestamp,
+                severity,
+                root_cause,
+                cpu,
+                memory,
+                disk,
+                recovery_status,
+                verification_status,
+                incident_source,
+                cloud_status,
+                cloud_http_status,
+                cloud_response_time,
+                cloud_recovery_status
+
+            )
+
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            """,
+
+            (
+                incident["timestamp"],
+                incident["severity"],
+                incident["root_cause"],
+                incident["cpu"],
+                incident["memory"],
+                incident["disk"],
+                incident["recovery_status"],
+                incident["verification_status"],
+                incident.get("incident_source", "LOCAL"),
+                incident.get("cloud_status"),
+                incident.get("cloud_http_status"),
+                incident.get("cloud_response_time"),
+                incident.get("cloud_recovery_status")
+            )
         )
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?)
-        """,
 
-        (
-            incident["timestamp"],
-            incident["severity"],
-            incident["root_cause"],
-            incident["cpu"],
-            incident["memory"],
-            incident["disk"],
-            incident["recovery_status"],
-            incident["verification_status"]
-        )
-    )
-
-    connection.commit()
-
-    connection.close()
+        connection.commit()
 
 
 def get_incidents():
 
-    connection = get_connection()
+    with closing(get_connection()) as connection:
 
-    cursor = connection.cursor()
+        cursor = connection.cursor()
 
-    cursor.execute(
-        """
-        SELECT
-            id,
-            timestamp,
-            severity,
-            root_cause,
-            cpu,
-            memory,
-            disk,
-            recovery_status,
-            verification_status
-        FROM incidents
-        ORDER BY id DESC
-        """
-    )
+        cursor.execute(
+            """
+            SELECT
 
-    rows = cursor.fetchall()
+                id,
+                timestamp,
+                severity,
+                root_cause,
+                cpu,
+                memory,
+                disk,
+                recovery_status,
+                verification_status,
+                incident_source,
+                cloud_status,
+                cloud_http_status,
+                cloud_response_time,
+                cloud_recovery_status
 
-    connection.close()
+            FROM incidents
+
+            ORDER BY id DESC
+            """
+        )
+
+        rows = cursor.fetchall()
 
     columns = [
+
         "ID",
         "Timestamp",
         "Severity",
@@ -120,7 +180,13 @@ def get_incidents():
         "Memory",
         "Disk",
         "Recovery",
-        "Verification"
+        "Verification",
+        "Source",
+        "Cloud Status",
+        "Cloud HTTP Status",
+        "Cloud Response Time",
+        "Cloud Recovery"
+
     ]
 
     return [
